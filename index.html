@@ -12566,9 +12566,9 @@ function computeDivergence(){
 
 
 const labelCache=new Map();
-// Crisp black words with clean high-contrast protective halo for clear readability against all backgrounds
+// Solid white labels with a subtle gold glow for active nodes
 function labelInk(i,kind){
-  return '#000000';
+  return '#ffffff';
 }
 function drawLabel(x,word,i,kind){
   const glyph=i==null?null:nodes[i]?.glyph;if(glyph&&!glyph.startsWith('orb:'))word=glyph+' '+word;
@@ -12576,14 +12576,11 @@ function drawLabel(x,word,i,kind){
   const tw=x.measureText(word).width;
   if(tw>920){fs=Math.max(48,Math.floor(fs*(920/tw)));x.font='600 '+fs+'px Inter,system-ui,-apple-system,sans-serif';}
   x.textAlign='center';x.textBaseline='middle';x.lineJoin='round';
-  x.lineWidth=Math.max(8,fs*.095);
-  x.strokeStyle=kind===1?'rgba(255,230,160,0.95)':'rgba(255,255,255,0.92)';
-  x.shadowColor=kind===1?'rgba(255,180,50,0.8)':'rgba(255,255,255,0.65)';
-  x.shadowBlur=kind===1?12:8;
-  x.strokeText(word,512,128);
-  x.shadowBlur=0;
-  x.fillStyle='#000000';
+  x.shadowColor=kind===1?'rgba(255,180,50,0.8)':'transparent';
+  x.shadowBlur=kind===1?12:0;
+  x.fillStyle=labelInk(i,kind);
   x.fillText(word,512,128);
+  x.shadowBlur=0;
 }
 function label(i,kind,projection){
   const key=i+':'+kind;let s=projection?null:labelCache.get(key);
@@ -13065,11 +13062,10 @@ function selectEdge(k){
   psAuto();
   if(SS.size)selQuery();
   sfxChime(e.s);
-  PS.auto=true;
-  showPassages(specLink(k));
+  if(PS.auto || psXR){clearTimeout(psT);showPassages(specLink(k));}
 }
 function select(i){if(i<0)return;const on=toggleSel(i);if(on)sfxChime(i);if(on&&SS.size===1&&!replaying)pushHist(selectEntry(i));}
-function resetTrace(){psXR=false;rdD=true;symbolEngine.stop();currentTrace=[];eraseTrace();}
+function resetTrace(){rdD=true;symbolEngine.stop();currentTrace=[];eraseTrace();}
 function clearAll(){
   resetTrace();
   ++qSeq;
@@ -13081,7 +13077,6 @@ function clearAll(){
   $q.value='';
   pulseKey='';
   lodClear();
-  $ps.hidden=true;
   PS.seq++;
   crossGroup.visible=false;
   crossLabelsGroup.clear();
@@ -13363,7 +13358,7 @@ $('#qf').addEventListener('submit',e=>{e.preventDefault();pressAsk();});
 $('#clr').onclick=clearAll;
 $('#helpbtn').onclick=()=>{const h=$('#hint');h.hidden=!h.hidden;$('#helpbtn').setAttribute('aria-expanded',String(!h.hidden));};
 $info.addEventListener('click',e=>{
-  const pg=e.target.closest('button.pg');if(pg){e.stopPropagation();PS.auto=true;showPassages(pg.dataset.e!==undefined?specLink(+pg.dataset.e):specWith(+pg.dataset.n));return;}
+  const pg=e.target.closest('button.pg');if(pg){e.stopPropagation();PS.auto=true;clearTimeout(psT);showPassages(pg.dataset.e!==undefined?specLink(+pg.dataset.e):specWith(+pg.dataset.n));return;}
   const xb=e.target.closest('button[data-x]');if(xb){e.stopPropagation();toggleSel(+xb.dataset.x);return;}
   const li=e.target.closest('li[data-i]');if(li)select(+li.dataset.i);
 });
@@ -14250,7 +14245,7 @@ async function xrPaste(){
   const d={name:'Pasted text '+new Date().toLocaleTimeString(),text:t},base=curDocs;
   xrDone('Building field\u2026');
   const ok=await ingest([...base,d]);
-  if(ok){psXR=false;rdD=true;}
+  if(ok){rdD=true;psAuto();}
   xrDone(ok?'Added pasted text':'Not enough repeated concepts in that text');
 }
 function xrCycleCorpus(){
@@ -14259,7 +14254,7 @@ function xrCycleCorpus(){
   if(L.length<2){xrDone('Only one saved text. Type a topic and press W to fetch Wikipedia.');return;}
   const i=L.findIndex(c=>c.id===curCorpus),nx=L[(i+1)%L.length],nm=nx.name.length>38?nx.name.slice(0,37)+'\u2026':nx.name;
   xrDone('Loading '+nm+'\u2026');
-  ingest(nx.docs,{id:nx.id,noSave:true}).then(ok=>{if(ok){psXR=false;rdD=true;}xrDone(ok?'Loaded: '+nm:'Could not build that text');});
+  ingest(nx.docs,{id:nx.id,noSave:true}).then(ok=>{if(ok){rdD=true;psAuto();}xrDone(ok?'Loaded: '+nm:'Could not build that text');});
 }
 async function xrWiki(){
   const t=$q.value.trim();
@@ -14268,7 +14263,7 @@ async function xrWiki(){
   xrDone('Searching Wikipedia\u2026');
   try{
     const ok=await wikiCommand({topic:t,topics:wikiSplit(t),how:null});
-    if(ok){$q.value='';psXR=false;rdD=true;}
+    if(ok){$q.value='';rdD=true;psAuto();}
     xrDone(ok?'Added from Wikipedia':'Could not add that from Wikipedia');
   }catch(e){xrDone('Wikipedia failed: '+(e&&e.message||e));}
 }
@@ -15389,7 +15384,7 @@ function unloadField(){
   if(pts){const g=[pts.geometry,lines.geometry,dots.geometry];G.remove(pts,lines,dots);pts=lines=dots=null;slowDispose(g);}
   slowDispose(labelGroup.children.filter(s=>s.userData.projection));
   labelGroup.clear();slowDispose([...labelCache.values()]);labelCache.clear();lodClear();
-  $ps.hidden=true;PS.seq++;
+  PS.seq++;psAuto();
   $q.value='';$('#file').value='';updateInfo();try{localStorage.removeItem('cf.last');}catch(e){}loadSymbols();
 }
 async function clearCurrent(){
@@ -15449,7 +15444,7 @@ let LASTQ='';
 function rdAct(k){
   if(k.sc){rdSc(k.id==='u'?-216:216);return;}
   if(psXR){
-    if(k.id==='x'){psXR=false;rdD=true;kDirty=true;return;}
+    if(k.id==='x'){psXR=false;clearTimeout(psT);PS.seq++;rdD=true;kDirty=true;return;}
 
     if(PS.spec&&PS.res){if(k.id==='p'&&PS.off>0)showPassages(PS.spec,Math.max(0,PS.off-60));else if(k.id==='n'&&PS.off+60<PS.res.total)showPassages(PS.spec,PS.off+60);}
     rdSy=0;rdD=true;return;}
@@ -16101,7 +16096,7 @@ function colUpd(dt){
    el.style.left=Math.max(0,Math.min(innerWidth-60,e.clientX-d.x))+'px';el.style.top=Math.max(0,Math.min(innerHeight-40,e.clientY-d.y))+'px';});
   const end=()=>{d=null;};el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);});})();
 
-const $ps=$('#ps'),PS={auto:true,seq:0,spec:null,res:null};
+const $ps=$('#ps'),PS={auto:false,seq:0,spec:null,res:null};
 const hlText=(t,m)=>{let o='',p=0;m.forEach(([a,b,k])=>{if(a<p)return;o+=esc(t.slice(p,a))+`<mark${k?' class="hot"':''}>${esc(t.slice(a,b))}</mark>`;p=b;});return o+esc(t.slice(p));};
 function specConcept(i){
   const n=nodes[i],ad=n.adj.slice().sort((a,b)=>edges[b.e].w-edges[a.e].w).filter(a=>!(Q&&Q.seed&&Q.seed.has(a.j))).slice(0,14);
@@ -16137,8 +16132,8 @@ function paintPass(){
 }
 async function showPassages(sp,off){
 
-  if(!sp||!nodes.length)return;
-  const my=++PS.seq,ep=EPOCH;PS.spec=sp;PS.res=null;PS.off=off|0;$ps.hidden=false;placePs();$('#pst').textContent=sp.title;$('#psm').textContent='Searching passages\u2026';
+  if(!sp||!nodes.length||!(renderer.xr.isPresenting?psXR:PS.auto))return;
+  const my=++PS.seq,ep=EPOCH;PS.spec=sp;PS.res=null;PS.off=off|0;if(!renderer.xr.isPresenting){$ps.hidden=false;placePs();}$('#pst').textContent=sp.title;$('#psm').textContent='Searching passages\u2026';
   if(renderer.xr.isPresenting&&psXR){rbPlaced=false;rdD=true;}
   let r;try{r=await ENG.call({t:'passages',ids:sp.ids,w:sp.w,must:sp.must,need:sp.need,all:sp.all,R:sp.R,cap:60,full:true,off:off|0,qg:sp.qg,cut:sp.cut});}
   catch(e){if(my===PS.seq){const message='Passage search failed: '+(e?.message||e);$('#psm').textContent=message;if(psXR){psXR=false;rdD=true;xrDone(message);}}return;}
@@ -16157,12 +16152,12 @@ $('#psnx').onclick=()=>{if(PS.spec&&PS.res&&PS.off+60<PS.res.total)showPassages(
 let psT=0;
 function psAuto(){
   clearTimeout(psT);
-  if(!hasCtx()){PS.seq++;$ps.hidden=true;if(psXR){psXR=false;rdD=true;}return;}
-  if(!PS.auto)return;
-  psT=setTimeout(()=>{if(renderer.xr.isPresenting)return;const sp=curSpec();if(sp)showPassages(sp);},140);
+  if(!(renderer.xr.isPresenting?psXR:PS.auto))return;
+  if(!hasCtx()){PS.seq++;PS.spec=null;PS.res=null;$('#pst').textContent='Passages';$('#psm').textContent='Run a query or select a concept to see passages.';$('#psb').innerHTML='';$('#pspg').hidden=true;rdD=true;return;}
+  psT=setTimeout(()=>{if(!(renderer.xr.isPresenting?psXR:PS.auto))return;const sp=curSpec()||(SS.size?specSel():null);if(sp)showPassages(sp);},140);
 }
-$('#psx').onclick=()=>{PS.auto=false;PS.seq++;$ps.hidden=true;};
-$('#psbtn').onclick=()=>{PS.auto=true;const sp=curSpec();if(sp)showPassages(sp);else stat('Select a concept or run a query first.');};
+$('#psx').onclick=()=>{PS.auto=false;clearTimeout(psT);PS.seq++;$ps.hidden=true;};
+$('#psbtn').onclick=()=>{PS.auto=true;$ps.hidden=false;placePs();clearTimeout(psT);const sp=curSpec()||(SS.size?specSel():null);if(sp)showPassages(sp);else psAuto();};
 $('#psc').onclick=async()=>{const r=PS.res;if(!r||!r.ps.length)return;
   const t=`## ${PS.spec.title}\n\n`+r.ps.map(p=>`> ${p.text.replace(/\s*\n+\s*/g,' ')}\n> \u2014 ${passageSource(p)}`).join('\n\n');
   try{await navigator.clipboard.writeText(t);stat('Copied '+r.ps.length+' passages with citations.');}catch(e){stat('Copy failed.');}};
