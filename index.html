@@ -12093,7 +12093,10 @@ async function setFieldMode(mode){
 let FS=1.25,VS=1;try{const v=parseFloat(localStorage.getItem('cf.fs'));if(isFinite(v))FS=Math.max(.8,Math.min(1.6,v));}catch(e){}
 // Extra size multiplier for the word labels drawn in the field (on top of the Font / Label Scale setting).
 const WSZ=1.05;
-let nodes=[],edges=[],word2i=new Map(),sel=-1,Q=null;const SS=new Set();let selV=0;
+let nodes=[],edges=[],word2i=new Map(),sel=-1,Q=null;const SS=new Set(),extraWords=new Map();
+const selectedCount=()=>SS.size+extraWords.size;
+const selectedWords=()=>[...new Set([...Array.from(SS,i=>nodes[i].word),...extraWords.values()])];
+const selectionKey=()=>JSON.stringify([[...SS],[...extraWords.keys()]]);let selV=0;
 let curDocs=[],curCorpus=null,replaying=false,hist=[],corpora=[];
 const col={lv:null,f:0,n:-1,hide:null,cnt:null,t:0,sk:null};
 const FV=6,SV='sw3';var fsT=0,PRE=null;
@@ -12673,7 +12676,7 @@ function buildVisuals(){
   for(let i=0;i<lIdx.length;i++)lIdx[i]=i;
   lg.setDrawRange(0,lIdx.length);dg.setDrawRange(0,0);
   lines=new THREE.LineSegments(lg,edgeMat);lines.frustumCulled=false;
-  G.add(lines,pts,dots);SS.clear();selV++;sel=-1;Q=null;pulseKey='';updatePulse(true);updateOrbHalos();applyState();psAuto();
+  G.add(lines,pts,dots);SS.clear();extraWords.clear();selV++;sel=-1;Q=null;pulseKey='';updatePulse(true);updateOrbHalos();applyState();psAuto();
 }
 const hasCtx=()=>SS.size>0||!!(Q&&Q.top);
 const hsv=(h,s,v)=>{const f=n=>{const k=(n+h*6)%6;return v-v*s*Math.max(0,Math.min(k,4-k,1));};return [f(5),f(3),f(1)];};
@@ -12683,7 +12686,7 @@ const lcol=(i,a)=>rainbow(cnorm(i)).map(v=>v*(.7+.3*a));
 let visible=[],forcedSet=new Set(),resultWords=null,emptyQuery=false;
 function applyState(quick){
   const N=nodes.length,E=edges.length;if(!N)return;
-  if(Q&&Q.fromSel&&!SS.size)Q=null;
+  if(Q&&Q.fromSel&&!selectedCount())Q=null;
   resultWords=Q?.top ? new Set((infoData()?.rows||[]).map(row=>row.l)) : emptyQuery ? new Set() : null;
   if(resultWords){
     for(const i of SS)resultWords.add(nodes[i].word);
@@ -12795,7 +12798,7 @@ function applyState(quick){
   });
   // The trace has the actual symbol-to-evidence and traversal links.
   // Co-occurrence edges belong to the unqueried field only.
-  lines.visible=dots.visible=!Q&&!emptyQuery&&!SS.size;
+  lines.visible=dots.visible=!Q&&!emptyQuery&&!selectedCount();
   aT.needsUpdate=true;for(const a of ['aI','aDir','aCol'])dots.geometry.attributes[a].needsUpdate=true;
   for(const a of ['aI','aSize','aCol','aF','aP'])pts.geometry.attributes[a].needsUpdate=true;
   lines.geometry.attributes.aI.needsUpdate=true;lines.geometry.attributes.aCol.needsUpdate=true;
@@ -12895,6 +12898,7 @@ function buildTrace(walk=false,session=null){
       if(!term){
         const matches=corpus.get(key)||[];
         term={key,matches,owners:new Set(),sprite:matches.length?null:fieldLabel(label,'#baf7dc',.046)};
+        if(term.sprite)term.sprite.userData.traceWord=label;
         terms.set(key,term);traceTerms.push(term);
       }
       if(term.owners.has(i))continue;
@@ -12956,11 +12960,14 @@ function hitTrace(origin,direction){
   traceLayer.updateWorldMatrix(true,true);
   symbolRay.camera=renderer.xr.isPresenting?(renderer.xr.getCamera().cameras[0]||camera):camera;
   symbolRay.set(origin,direction);
-  const hit=symbolRay.intersectObjects(traceSymbols.filter(s=>!s.existing).map(s=>s.sprite),false)[0];
+  const hit=symbolRay.intersectObjects(traceLayer.children.filter(s=>s.isSprite&&(s.userData.traceIndex!==undefined||s.userData.traceWord!==undefined)),false)[0];
   if(!hit)return -1;
   const word=pick(origin,direction,.015);
   if(word>=0&&G.localToWorld(new THREE.Vector3().copy(nodes[word])).sub(origin).dot(direction)<hit.distance-.025)return -1;
-  return hit.object.userData.traceIndex;
+  return hit.object.userData.traceWord!==undefined?{word:hit.object.userData.traceWord}:hit.object.userData.traceIndex;
+}
+function activateTrace(target){
+  if(typeof target==="object")selectWord(target.word);else inspectSymbol(target);
 }
 function inspectSymbol(index){
   showTrace(index);updateInfo();stat(currentTrace[index].name+' · '+currentTrace[index].resonance.toFixed(3)+' resonance');
@@ -13002,7 +13009,7 @@ window.addEventListener('symbol-output',event=>{
   const crossBridges=fieldMode==='separated'&&orbs.length>1?computeCrossBridges(A,show,pq,A,seed,terms.map(q=>({q}))):[];
   Q={A,show,top,lin:top,eI,terms,seed,cv:A,sg:[],fromSel:!!ctx?.selection,sk:ctx?.sk||'',crossBridges,morphology:[],caption};
   emptyQuery=!sequence.length;
-  if(!ctx?.selection){SS.clear();sel=-1;selV++;}
+  if(!ctx?.selection){SS.clear();extraWords.clear();sel=-1;selV++;}
   updatePulse(false);applyState();
   if(nodes.length)psAuto();else updateInfo();
   stat(caption || 'No symbols emerged.');
@@ -13019,7 +13026,7 @@ async function runQuery(text,again,opts){
   const selection=!!opts?.sel;
   if(!selection&&!replaying){const w=parseWiki(text);if(w){$q.value='';wikiCommand(w);return;}}
   if(ingesting){stat('The field is still building. Try again in a moment.');return;}
-  const serial=++qSeq,epoch=EPOCH,sk=[...SS].join(',');
+  const serial=++qSeq,epoch=EPOCH,sk=selectionKey();
   if(!selection)LASTQ=text.trim();
   symbolQueue=symbolQueue.catch(()=>{}).then(async()=>{
 
@@ -13053,8 +13060,22 @@ function replayHebb(){
   if(!HLOG.length)return;const ix=new Map(nodes.map((n,i)=>[n.word,i]));
   HLOG.forEach(g=>hebbMove(g.map(w=>ix.get(w)).filter(i=>i!==undefined)));
 }
-function selQ(){return !!(Q&&Q.fromSel&&SS.size&&Q.sk===[...SS].join(','));}
-function selQuery(){const ws=[...SS].map(i=>nodes[i].word);if(ws.length)runQuery(ws.join(' '),true,{sel:true,words:ws});}
+function selQ(){return !!(Q&&Q.fromSel&&selectedCount()&&Q.sk===selectionKey());}
+function selQuery(){const ws=selectedWords();if(ws.length)runQuery(ws.join(' '),true,{sel:true,words:ws});}
+function selectWord(label){
+  const key=termKey(label),i=nodes.findIndex(n=>termKey(n.word)===key);
+  if(i>=0){select(i);return;}
+  if(extraWords.has(key))extraWords.delete(key);
+  else extraWords.set(key,label);
+  selV++;emptyQuery=false;
+  if(!selectedCount()){clearAll();return;}
+  if(Q?.fromSel)Q=null;
+  updateInfo();selQuery();
+}
+function selectResult(row){
+  if(!row)return;
+  if(row.i>=0)select(row.i);else selectWord(row.l);
+}
 function toggleSel(i){
   emptyQuery=false;
   const w=nodes[i]&&nodes[i].word;
@@ -13063,13 +13084,13 @@ function toggleSel(i){
   ks.forEach(k=>{if(hasAny)SS.delete(k);else SS.add(k);});
   sel=SS.size?[...SS].pop():-1;selV++;
   if(!hasAny&&SS.size>1&&!replaying)hebbPull([...SS]);
-  if(!SS.size&&(!Q||Q.fromSel)){
+  if(!selectedCount()&&(!Q||Q.fromSel)){
     ++qSeq;
     resetTrace();
   }
   if(Q&&Q.fromSel)Q=null;
   applyState();psAuto();
-  if(SS.size)selQuery();
+  if(selectedCount())selQuery();
   return !hasAny;
 }
 function selectEdge(k){
@@ -13077,14 +13098,14 @@ function selectEdge(k){
   const e=edges[k];
   const sNodes=(word2all&&word2all.get(nodes[e.s].id))||[e.s];
   const tNodes=(word2all&&word2all.get(nodes[e.t].id))||[e.t];
-  SS.clear();
+  SS.clear();extraWords.clear();
   sNodes.forEach(i=>SS.add(i));
   tNodes.forEach(i=>SS.add(i));
   sel=e.t;selV++;
   if(Q&&Q.fromSel)Q=null;
   applyState();
   psAuto();
-  if(SS.size)selQuery();
+  if(selectedCount())selQuery();
   sfxChime(e.s);
   if(PS.auto || psXR){clearTimeout(psT);showPassages(specLink(k));}
 }
@@ -13094,7 +13115,7 @@ function clearAll(){
   resetTrace();
   ++qSeq;
   emptyQuery=false;
-  SS.clear();
+  SS.clear();extraWords.clear();
   selV++;
   sel=-1;
   Q=null;
@@ -13150,8 +13171,9 @@ function updateInfo(){
       }
     }
     const rows=currentTrace.length?emergingRows():d.rows;
+    for(const word of extraWords.values())selRows.push('<li class="sel" data-word="'+esc(word)+'"><span>'+esc(word)+'</span><span>×</span></li>');
     const scrolls=['emoji-pane','word-pane'].map(c=>$('#infob .'+c+' .result-scroll')?.scrollTop||0);
-    $('#infob').innerHTML=`${d.t?`<div class="ih">${esc(d.s)}</div>`:''}${currentTrace.length?`<section class="result-pane emoji-pane" aria-label="Emojis"><div class="result-heading">Emojis</div><div class="result-scroll" tabindex="0" aria-label="Scrollable emoji list">${traceHTML()}</div></section>`:''}<section class="result-pane word-pane" aria-label="Words"><div class="result-heading">Words</div><div class="result-scroll" tabindex="0" aria-label="Scrollable word list"><ul>${selRows.join('')}${rows.map(r=>`<li${r.i>=0?' data-i="'+r.i+'"':''}><span>${esc(r.l)}</span><span class="w">${r.n}</span></li>`).join('')}</ul></div></section>`;
+    $('#infob').innerHTML=`${d.t?`<div class="ih">${esc(d.s)}</div>`:''}${currentTrace.length?`<section class="result-pane emoji-pane" aria-label="Emojis"><div class="result-heading">Emojis</div><div class="result-scroll" tabindex="0" aria-label="Scrollable emoji list">${traceHTML()}</div></section>`:''}<section class="result-pane word-pane" aria-label="Words"><div class="result-heading">Words</div><div class="result-scroll" tabindex="0" aria-label="Scrollable word list"><ul>${selRows.join('')}${rows.map(r=>`<li${r.i>=0?' data-i="'+r.i+'"':' data-word="'+esc(r.l)+'"'}><span>${esc(r.l)}</span><span class="w">${r.n}</span></li>`).join('')}</ul></div></section>`;
     ['emoji-pane','word-pane'].forEach((c,i)=>{const pane=$('#infob .'+c+' .result-scroll');if(pane)pane.scrollTop=scrolls[i];});
 
   }else $info.style.display='none';
@@ -13399,6 +13421,7 @@ $('#helpbtn').onclick=()=>{const h=$('#hint');h.hidden=!h.hidden;$('#helpbtn').s
 $info.addEventListener('click',e=>{
   const pg=e.target.closest('button.pg');if(pg){e.stopPropagation();PS.auto=true;clearTimeout(psT);showPassages(pg.dataset.e!==undefined?specLink(+pg.dataset.e):specWith(+pg.dataset.n));return;}
   const xb=e.target.closest('button[data-x]');if(xb){e.stopPropagation();toggleSel(+xb.dataset.x);return;}
+  const word=e.target.closest('li[data-word]');if(word){selectWord(word.dataset.word);return;}
   const li=e.target.closest('li[data-i]');if(li)select(+li.dataset.i);
 });
 function fieldR(){let r=.3;for(const o of traceLayer.children)if(o.isSprite)r=Math.max(r,o.position.length()+o.scale.x/2);for(const n of nodes){const d=Math.hypot(n.x,n.y,n.z);if(d>r)r=d;}return r;}
@@ -13916,8 +13939,8 @@ function infoData(){
     return out;
   };
   if(selQ()&&Q.top){const sk=Q.sk;
-    return {key:'sq'+sk,t:'sel',s:`${SS.size} selected \u00b7 related words as if asked together`,rows:makeRows(Q.top.filter(i=>!SS.has(i)))};}
-  if(SS.size)return {key:'sp'+[...SS].join(','),t:'sel',s:`${SS.size} selected \u00b7 searching\u2026`,rows:[]};
+    return {key:'sq'+sk,t:'sel',s:`${selectedCount()} selected \u00b7 related words as if asked together`,rows:makeRows(Q.top.filter(i=>!SS.has(i)))};}
+  if(selectedCount())return {key:'sp'+[...SS].join(','),t:'sel',s:`${selectedCount()} selected \u00b7 searching\u2026`,rows:[]};
   if(Q&&Q.top)return {key:'q'+Q.terms.join(' ')+focusSymbol,t:'',s:currentTrace[focusSymbol]?.name||Q.caption||'',rows:makeRows((Q.lin||Q.top).filter(i=>!(Q.seed&&Q.seed.has(i))))};
   return null;
 }
@@ -13941,11 +13964,12 @@ function drawInfo(){
   const x=ictx,d=infoCache,F=FNT,n=d.rows.length,vis=Math.min(n,VIS);
   ibChips=[];let sy;
   x.font='600 26px '+F;
-  if(SS.size){
+  if(selectedCount()){
     let cx=24,cy=14,rows=1;
     const seenT=new Set(),items=[];
     for(const i of SS){const t=nodes[i].word;if(!seenT.has(t)){seenT.add(t);items.push({i,t});}}
     
+    for(const [key,t] of extraWords)items.push({i:{word:t},t});
     for(const it of items){const lab=it.t.length>22?it.t.slice(0,21)+'\u2026':it.t,w=x.measureText(lab).width+(it.i>=0?60:36);
       if(cx+w>(rows===1?IW-296:IW-138)&&cx>24){cx=24;cy+=46;rows++;}
       if(rows>3)break;
@@ -14354,6 +14378,7 @@ async function xrWiki(){
   }catch(e){xrDone('Wikipedia failed: '+(e&&e.message||e));}
 }
 function activateInfoChip(index){
+  if(index?.word){selectWord(index.word);return;}
   if(index===-4){emojiPage=(emojiPage+1)%Math.ceil(currentTrace.length/3);iDirty=true;return;}
   if(index<=-10){if(currentTrace[-10-index])inspectSymbol(-10-index);return;}
   if(index===-2){clearAll();return;}
@@ -14447,7 +14472,7 @@ function uiStep(points){
         if(!f.mv&&nw-f.t<450&&infoCache){   
           if(f.py<HV){const c=ibChips.find(c=>f.px>=c.x-10&&f.px<=c.x+c.w+10&&f.py>=c.y-10&&f.py<=c.y+c.h+10);
             if(c){activateInfoChip(c.i);sfxTick(1);}}
-          else{const it=infoCache.rows[Math.floor((f.py-HV)/ROW+iScroll)];if(it&&it.i>=0){select(it.i);sfxChime(it.i);}}}
+          else{const it=infoCache.rows[Math.floor((f.py-HV)/ROW+iScroll)];selectResult(it);}}
         if(!f.mv)iVel=0;else if(Math.abs(iVel)>14)iVel=Math.sign(iVel)*14;
       }
     }
@@ -14507,7 +14532,7 @@ function uiStep(points){
             }
             if(targetRow>=0&&targetRow<infoCache.rows.length){
               const it=infoCache.rows[targetRow];
-              if(it&&it.i>=0){select(it.i);sfxChime(it.i);}
+              selectResult(it);
             }
           }
         }
@@ -14751,11 +14776,11 @@ renderer.domElement.addEventListener('pointerup',e=>{
   G.updateWorldMatrix(true,true);camera.updateWorldMatrix(true,false);
   ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2),camera);
   
-  const symbol=hitTrace(ray.ray.origin,ray.ray.direction);if(symbol>=0){inspectSymbol(symbol);return;}
+  const symbol=hitTrace(ray.ray.origin,ray.ray.direction);if(symbol!==-1){activateTrace(symbol);return;}
   const hitLbl=crossGroup.visible&&crossLabelsGroup.children.length?ray.intersectObjects(crossLabelsGroup.children)[0]:null;
   if(hitLbl&&hitLbl.object&&hitLbl.object.userData&&hitLbl.object.userData.bridge){
     const b=hitLbl.object.userData.bridge;
-    SS.clear();SS.add(b.u);SS.add(b.v);sel=b.v;selV++;applyState();
+    SS.clear();extraWords.clear();SS.add(b.u);SS.add(b.v);sel=b.v;selV++;applyState();
     sfxChime(b.u);return;
   }
   
@@ -14764,7 +14789,7 @@ renderer.domElement.addEventListener('pointerup',e=>{
   else{const xb=crossGroup.visible?crossPick(e.clientX,e.clientY):-1;
     if(xb>=0){
       const b=Q.crossBridges[xb];
-      SS.clear();SS.add(b.u);SS.add(b.v);sel=b.v;selV++;applyState();
+      SS.clear();extraWords.clear();SS.add(b.u);SS.add(b.v);sel=b.v;selV++;applyState();
       sfxChime(b.u);
     }else{
       const k=edgePick(e.clientX,e.clientY);if(k>=0)selectEdge(k);
@@ -14904,11 +14929,11 @@ for(let i=0;i<2;i++){
   c.addEventListener('selectstart',e=>{if(e.data.hand)return;c.userData.tr=true;if((!nodes.length&&!traceSymbols.length)||placing||panelHit(c)||infoHit(c)||rdHit(c)||settingsHit(c)||wikiHit(c)||filesHit(c))return;
     const o=c.getWorldPosition(new THREE.Vector3()),d=new THREE.Vector3(0,0,-1).applyQuaternion(c.getWorldQuaternion(new THREE.Quaternion()));
     ray.set(o,d);
-    const symbol=hitTrace(o,d);if(symbol>=0){inspectSymbol(symbol);return;}
+    const symbol=hitTrace(o,d);if(symbol!==-1){activateTrace(symbol);return;}
     const hitLbl=crossLabelsGroup.children.length?ray.intersectObjects(crossLabelsGroup.children)[0]:null;
     if(hitLbl&&hitLbl.object&&hitLbl.object.userData&&hitLbl.object.userData.bridge){
       const b=hitLbl.object.userData.bridge;
-      SS.clear();SS.add(b.u);SS.add(b.v);sel=b.v;selV++;applyState();
+      SS.clear();extraWords.clear();SS.add(b.u);SS.add(b.v);sel=b.v;selV++;applyState();
       sfxChime(b.u);return;
     }
     const k=pick(o,d,.1);if(k>=0)select(k);
@@ -15137,12 +15162,12 @@ function gestures(dt){
         k=nearestWorld(p,.09);
         if(rig[i].c.userData.isHand){
           let nearest=k>=0?G.localToWorld(new THREE.Vector3().copy(nodes[k])).distanceTo(p):.09;
-          for(const {sprite,existing} of traceSymbols){if(existing)continue;const dist=sprite.getWorldPosition(new THREE.Vector3()).distanceTo(p);
-            if(dist<nearest){nearest=dist;symbol=sprite.userData.traceIndex;}}
+          for(const sprite of traceLayer.children){if(!sprite.isSprite)continue;const dist=sprite.getWorldPosition(new THREE.Vector3()).distanceTo(p);
+            if(dist<nearest){nearest=dist;symbol=sprite.userData.traceWord!==undefined?{word:sprite.userData.traceWord}:sprite.userData.traceIndex;}}
         }
         if(k<0){const o=rig[i].c.getWorldPosition(new THREE.Vector3()),d=new THREE.Vector3(0,0,-1).applyQuaternion(rig[i].c.getWorldQuaternion(new THREE.Quaternion()));ray.set(o,d);
           if(rig[i].c.userData.isHand)bridge=ray.intersectObjects(crossLabelsGroup.children,false)[0]?.object.userData.bridge;
-          if(symbol<0&&rig[i].c.userData.isHand)symbol=hitTrace(o,d);
+          if(symbol===-1&&rig[i].c.userData.isHand)symbol=hitTrace(o,d);
           k=pick(o,d,.1);
           if(!bridge&&k<0&&rig[i].c.userData.isHand)edge=edgePickRay(o,d,.06);
         }
@@ -15189,15 +15214,15 @@ function wholeFieldTwoHand(M,v,d){
 }
 function endTap(){orbFinish();
   if(mode==='one'&&g1&&!g1.moved&&grabbing&&(nodes.length||traceSymbols.length)){
-    if(g1.symbol>=0){inspectSymbol(g1.symbol);return;}
-    if(g1.bridge){const b=g1.bridge;SS.clear();SS.add(b.u);SS.add(b.v);sel=b.v;selV++;applyState();sfxChime(b.u);}
+    if(g1.symbol!==-1){activateTrace(g1.symbol);return;}
+    if(g1.bridge){const b=g1.bridge;SS.clear();extraWords.clear();SS.add(b.u);SS.add(b.v);sel=b.v;selV++;applyState();sfxChime(b.u);}
     else if(g1.k>=0)select(g1.k);
     else if(g1.edge>=0)selectEdge(g1.edge);
   }
 }
 function searchSelection(){
-  if(!SS.size)return;
-  const query=[$q.value,...Array.from(SS,i=>nodes[i].word)].join(' ').trim();
+  if(!selectedCount())return;
+  const query=[$q.value,...selectedWords()].join(' ').trim();
   $q.value=query;runQuery(query);
 }
 function sticks(dt){
@@ -15283,8 +15308,8 @@ async function openEntry(h,word){
       query:'',sequence:h.trail,evidence:h.trail.map(s=>s.words.map(w=>w.label)),walk:true,session:h.walkSession,message:'Golden walk'
     }}));return;}
     if(h.kind==='query'){$q.value=h.text;await runQuery(h.text);}
-    else{const k=nodes.findIndex(n=>n.word===h.text);SS.clear();if(k>=0)select(k);}
-    if(word){const k=nodes.findIndex(n=>n.word===word);SS.clear();if(k>=0)select(k);}
+    else{const k=nodes.findIndex(n=>n.word===h.text);SS.clear();extraWords.clear();if(k>=0)select(k);}
+    if(word){const k=nodes.findIndex(n=>n.word===word);SS.clear();extraWords.clear();if(k>=0)select(k);}
   }finally{replaying=false;}
 }
 const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -15478,7 +15503,7 @@ function lodLabels(dt){
 function unloadField(){
   resetTrace();
   EPOCH++;ingesting=false;clearTimeout(fsT);ENG.post({t:'reset'});forceWords=[];
-  nodes=[];edges=[];word2i=new Map();SS.clear();selV++;sel=-1;Q=null;visible=[];forcedSet=new Set();docCount=0;curCorpus=null;curDocs=[];HLOG=[];renderDocs();
+  nodes=[];edges=[];word2i=new Map();SS.clear();extraWords.clear();selV++;sel=-1;Q=null;visible=[];forcedSet=new Set();docCount=0;curCorpus=null;curDocs=[];HLOG=[];renderDocs();
   orbs=[];orbHaloGroup.clear();orbHaloGroup.visible=false;crossGroup.visible=false;crossLabelsGroup.clear();
   if(pts){const g=[pts.geometry,lines.geometry,dots.geometry];G.remove(pts,lines,dots);pts=lines=dots=null;slowDispose(g);}
   slowDispose(labelGroup.children.filter(s=>s.userData.projection));
